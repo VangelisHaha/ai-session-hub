@@ -136,6 +136,22 @@ pub fn antigravity_dir() -> PathBuf {
     home_dir().join(".gemini/antigravity")
 }
 
+/// Orca 数据根目录（包含 `agy-sessions/` 与 `agent-session-domain.db`）。
+/// 支持 `ASH_ORCA_DIR` 覆盖，默认按平台探测 macOS / Linux / Windows 路径。
+pub fn orca_data_dirs() -> Vec<PathBuf> {
+    if let Some(dir) = std::env::var_os("ASH_ORCA_DIR") {
+        return vec![PathBuf::from(dir)];
+    }
+    let mut dirs = vec![
+        home_dir().join("Library/Application Support/orca"),
+        home_dir().join(".config/orca"),
+    ];
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        dirs.push(PathBuf::from(appdata).join("orca"));
+    }
+    dirs
+}
+
 pub fn opencode_db_path() -> PathBuf {
     if let Some(path) = std::env::var_os("ASH_OPENCODE_DB") {
         return PathBuf::from(path);

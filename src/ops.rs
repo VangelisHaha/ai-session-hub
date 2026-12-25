@@ -124,6 +124,8 @@ pub fn search(index: &mut Index, args: &SearchArgs) -> Result<Value> {
             "uid": hit.uid,
             "is_nikou": hit.is_nikou,
             "nikou_origin": hit.nikou_origin,
+            "orca_session_id": hit.orca_session_id,
+            "orca_address": hit.orca_session_id.as_deref().map(crate::orca::address),
             "tool": hit.tool,
             "title": hit.title,
             "cwd": hit.cwd,
@@ -174,8 +176,10 @@ pub fn list(index: &mut Index, args: &ListArgs) -> Result<Value> {
         }
         rows.push(json!({
             "uid": session.uid,
-        "is_nikou": session.is_nikou,
-        "nikou_origin": session.nikou_origin,
+            "is_nikou": session.is_nikou,
+            "nikou_origin": session.nikou_origin,
+            "orca_session_id": session.orca_session_id,
+            "orca_address": session.orca_session_id.as_deref().map(crate::orca::address),
             "tool": session.tool,
             "title": session.title,
             "cwd": session.cwd,
@@ -214,10 +218,14 @@ pub fn status(index: &mut Index, args: &UidArgs) -> Result<Value> {
         object.insert("updated".to_string(), json!(fmt_ts(session.updated_at)));
         object.insert("messages".to_string(), json!(session.message_count));
         object.insert("resume".to_string(), json!(session.resume_command));
-        object.insert(
-            "advice".to_string(),
-            json!(advice_for(status.state, &session.tool)),
-        );
+        let mut advice = advice_for(status.state, &session.tool);
+        if let Some(orca_id) = &session.orca_session_id {
+            advice.push_str(&format!(
+                "；Orca 托管会话可直接热转派至 {}",
+                crate::orca::address(orca_id)
+            ));
+        }
+        object.insert("advice".to_string(), json!(advice));
     }
     Ok(value)
 }
@@ -245,8 +253,10 @@ pub fn active(index: &mut Index, args: &ListArgs) -> Result<Value> {
         let status = probe.evaluate(session, &last);
         let entry = json!({
             "uid": session.uid,
-        "is_nikou": session.is_nikou,
-        "nikou_origin": session.nikou_origin,
+            "is_nikou": session.is_nikou,
+            "nikou_origin": session.nikou_origin,
+            "orca_session_id": session.orca_session_id,
+            "orca_address": session.orca_session_id.as_deref().map(crate::orca::address),
             "tool": session.tool,
             "title": session.title,
             "cwd": session.cwd,
@@ -320,6 +330,10 @@ pub fn read(index: &mut Index, args: &ReadArgs) -> Result<(String, Value)> {
         messages.len(),
         session.resume_command.clone().unwrap_or_default(),
     ));
+    let orca_address = session.orca_session_id.as_deref().map(crate::orca::address);
+    if let Some(addr) = &orca_address {
+        out.push_str(&format!("- Orca 会话：`{addr}`（可直接热转派）\n"));
+    }
     if let Some(origin) = &session.nikou_origin {
         out.push_str(&origin.render_markdown());
     }
@@ -343,6 +357,8 @@ pub fn read(index: &mut Index, args: &ReadArgs) -> Result<(String, Value)> {
         "uid": session.uid,
         "is_nikou": session.is_nikou,
         "nikou_origin": session.nikou_origin,
+        "orca_session_id": session.orca_session_id,
+        "orca_address": orca_address,
         "tool": session.tool,
         "returned": messages.len(),
         "total": session.message_count,
@@ -401,14 +417,23 @@ pub fn resume_cmd(index: &mut Index, args: &ResumeArgs) -> Result<Value> {
         }
         _ => crate::tools::resume_command(&session.tool, &session.session_id),
     };
+    let orca_address = session.orca_session_id.as_deref().map(crate::orca::address);
+    let note = match &orca_address {
+        Some(addr) => {
+            format!("Orca 托管会话可直接热转派至 {addr}；或用 command 在对应工程目录以 CLI 恢复")
+        }
+        None => "命令需要在对应工程目录下执行；跨工具请用 session_handoff".to_string(),
+    };
     Ok(json!({
         "uid": session.uid,
         "is_nikou": session.is_nikou,
         "nikou_origin": session.nikou_origin,
+        "orca_session_id": session.orca_session_id,
+        "orca_address": orca_address,
         "tool": session.tool,
         "cwd": session.cwd,
         "command": command,
-        "note": "命令需要在对应工程目录下执行；跨工具请用 session_handoff",
+        "note": note,
     }))
 }
 

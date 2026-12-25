@@ -106,6 +106,8 @@ pub struct SessionStatus {
     pub tool: String,
     pub title: Option<String>,
     pub cwd: Option<String>,
+    pub orca_session_id: Option<String>,
+    pub orca_address: Option<String>,
     pub state: &'static str,
     pub label: &'static str,
     pub busy: bool,
@@ -224,11 +226,14 @@ impl LivenessProbe {
         let idle_seconds = activity_ts.map(|ts| (self.now_ms - ts) / 1000);
 
         let (state, reason) = classify(last, idle_seconds, process_alive);
+        let orca_address = session.orca_session_id.as_deref().map(crate::orca::address);
         SessionStatus {
             uid: session.uid.clone(),
             tool: session.tool.clone(),
             title: session.title.clone(),
             cwd: session.cwd.clone(),
+            orca_session_id: session.orca_session_id.clone(),
+            orca_address,
             state: state.as_str(),
             label: state.label(),
             busy: state.busy(),

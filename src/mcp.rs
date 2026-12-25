@@ -170,7 +170,7 @@ fn tool_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "session_search",
-            "description": "Full-text search across past AI coding sessions (Claude Code / Codex / Kiro CLI / Kiro IDE / Kimi Code CLI / pi / WorkBuddy / Gemini / OpenCode / Antigravity). USE THIS whenever the user asks about earlier conversations, previous chats, past work, prior context, or anything they \"talked about before\" / \"did last week\" / \"discussed somewhere\" — e.g. \"where did I discuss X\", \"did I already fix Y\", \"find that conversation about Z\", \"search my history\", \"what did we decide about ...\". Also the right tool when the user cannot remember which AI tool or project a discussion happened in. Supports Chinese phrases.\n跨 AI 工具全文检索历史会话。想知道'我以前在哪聊过某件事'时用它。中文触发词：会话搜索、搜索会话、搜会话、找会话、找下会话、查会话、查下会话、搜历史、搜下历史、历史会话、以前聊过、之前聊过、之前讨论过、上次聊的、我在哪聊过、之前是怎么弄的。",
+            "description": "Full-text search across past AI coding sessions (Claude Code / Codex / Kiro CLI / Kiro IDE / Kimi Code CLI / pi / WorkBuddy / Gemini / OpenCode / Antigravity, including Orca-hosted Antigravity sessions). USE THIS whenever the user asks about earlier conversations, previous chats, past work, prior context, or anything they \"talked about before\" / \"did last week\" / \"discussed somewhere\" — e.g. \"where did I discuss X\", \"did I already fix Y\", \"find that conversation about Z\", \"search my history\", \"what did we decide about ...\". Also the right tool when the user cannot remember which AI tool or project a discussion happened in. Supports Chinese phrases. Hits from Orca-hosted sessions include orca_session_id and orca_address (orca_session_id:<id>) for direct hot dispatch.\n跨 AI 工具全文检索历史会话（含 Orca 托管 Antigravity 会话，命中会返回 orca_session_id 与 orca_address）。想知道'我以前在哪聊过某件事'时用它。中文触发词：会话搜索、搜索会话、搜会话、找会话、找下会话、查会话、查下会话、搜历史、搜下历史、历史会话、以前聊过、之前聊过、之前讨论过、上次聊的、我在哪聊过、之前是怎么弄的。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -271,7 +271,7 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "session_resume_cmd",
-            "description": "Get the native resume command for a session in its own tool. USE THIS for \"how do I resume that session\", \"reopen that chat\", \"continue where I left off\", \"give me the command to pick that back up\". If a prompt is supplied, returns a single command that resumes and immediately asks that follow-up.\n拿到某个会话在其原生工具里的恢复命令；给了 prompt 就返回'恢复并直接追问'的一条命令。中文触发词：恢复会话、续聊、接着聊、怎么继续、重新打开、回到那个会话、恢复命令。",
+            "description": "Get the native resume command for a session in its own tool (and orca_session_id / orca_address for Orca-hosted sessions). USE THIS for \"how do I resume that session\", \"reopen that chat\", \"continue where I left off\", \"give me the command to pick that back up\". If a prompt is supplied, returns a single command that resumes and immediately asks that follow-up.\n拿到某个会话在其原生工具里的恢复命令；Orca 托管会话会同时返回 orca_session_id 与 orca_address 便于热转派。给了 prompt 就返回'恢复并直接追问'的一条命令。中文触发词：恢复会话、续聊、接着聊、怎么继续、重新打开、回到那个会话、恢复命令。",
             "inputSchema": {
                 "type": "object",
                 "properties": {

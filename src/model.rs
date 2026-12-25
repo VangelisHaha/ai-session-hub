@@ -95,6 +95,7 @@ pub struct SessionRow {
     pub source_path: Option<String>,
     pub message_count: i64,
     pub resume_command: Option<String>,
+    pub orca_session_id: Option<String>,
 }
 
 /// 按字符数（而非字节）裁剪，避免切坏中文

@@ -36,6 +36,8 @@ pub const OPEN_SIGNALS: [&str; 8] = [
 pub struct Digest {
     pub is_nikou: bool,
     pub nikou_origin: Option<crate::nikou::NikouOrigin>,
+    pub orca_session_id: Option<String>,
+    pub orca_address: Option<String>,
     pub uid: String,
     pub tool: String,
     pub title: Option<String>,
@@ -103,6 +105,8 @@ pub fn build(session: &SessionRow, messages: &[MessageRow]) -> Digest {
     Digest {
         is_nikou: session.is_nikou,
         nikou_origin: session.nikou_origin.clone(),
+        orca_session_id: session.orca_session_id.clone(),
+        orca_address: session.orca_session_id.as_deref().map(crate::orca::address),
         uid: session.uid.clone(),
         tool: session.tool.clone(),
         title: session.title.clone(),
@@ -139,6 +143,9 @@ impl Digest {
         ));
         if let Some(resume) = &self.resume_command {
             out.push_str(&format!("- 原生续聊：`{resume}`\n"));
+        }
+        if let Some(addr) = &self.orca_address {
+            out.push_str(&format!("- Orca 会话：`{addr}`（可直接热转派）\n"));
         }
 
         if let Some(origin) = &self.nikou_origin {
@@ -356,6 +363,7 @@ mod tests {
             source_path: None,
             message_count: 4,
             resume_command: Some("kiro-cli chat --resume-id s1".to_string()),
+            orca_session_id: None,
         }
     }
 

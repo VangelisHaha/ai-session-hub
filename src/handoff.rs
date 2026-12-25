@@ -17,6 +17,8 @@ pub const DEFAULT_BUDGET_CHARS: usize = 16_000;
 pub struct HandoffResult {
     pub is_nikou: bool,
     pub nikou_origin: Option<crate::nikou::NikouOrigin>,
+    pub orca_session_id: Option<String>,
+    pub orca_address: Option<String>,
     pub uid: String,
     pub from_tool: String,
     pub to_tool: String,
@@ -103,6 +105,8 @@ pub fn create(
     Ok(HandoffResult {
         is_nikou: session.is_nikou,
         nikou_origin: session.nikou_origin.clone(),
+        orca_session_id: session.orca_session_id.clone(),
+        orca_address: session.orca_session_id.as_deref().map(crate::orca::address),
         uid: session.uid,
         from_tool: session.tool,
         to_tool: to_tool.to_string(),
@@ -185,6 +189,7 @@ mod tests {
             source_path: None,
             message_count: 1,
             resume_command: Some("kiro-cli chat --resume-id s1".into()),
+            orca_session_id: None,
         };
         let messages = vec![MessageRow {
             seq: 3,
@@ -216,6 +221,7 @@ mod tests {
             source_path: None,
             message_count: 100,
             resume_command: None,
+            orca_session_id: None,
         };
         let tail = vec![MessageRow {
             seq: 99,

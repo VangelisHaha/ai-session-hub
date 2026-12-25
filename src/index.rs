@@ -52,6 +52,7 @@ pub struct SearchHit {
     pub seq: i64,
     pub ts: Option<i64>,
     pub snippet: String,
+    pub orca_session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -249,6 +250,21 @@ impl Index {
             self.conn
                 .execute_batch("ALTER TABLE sessions ADD COLUMN nikou_origin TEXT;")?;
         }
+        // 独立的增量迁移：给会话补充 Orca ID 映射，不重建旧索引
+        let has_orca_id = self
+            .conn
+            .prepare("PRAGMA table_info(sessions)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .iter()
+            .any(|name| name == "orca_session_id");
+        if !has_orca_id {
+            self.conn
+                .execute_batch("ALTER TABLE sessions ADD COLUMN orca_session_id TEXT;")?;
+        }
+        self.conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_sessions_orca ON sessions(orca_session_id);",
+        )?;
         if self.get_meta("nikou_route_version")?.as_deref() != Some("1") || !has_origin {
             let ids = self
                 .conn
@@ -306,6 +322,7 @@ impl Index {
             .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
 
+        let mut antigravity_changed = 0usize;
         for adapter in all_adapters() {
             if let Some(only) = only_tool {
                 if adapter.tool() != only {
@@ -351,6 +368,9 @@ impl Index {
                         stat.new_messages += inserted;
                         report.changed_sources += 1;
                         report.new_messages += inserted;
+                        if adapter.tool() == crate::adapters::antigravity::TOOL {
+                            antigravity_changed += 1;
+                        }
                     }
                     Ok(None) => {
                         // 无法识别的源，仍记录指纹避免反复重试
@@ -363,6 +383,10 @@ impl Index {
                 }
             }
             report.per_tool.push(stat);
+        }
+
+        if only_tool.is_none() || only_tool == Some(crate::adapters::antigravity::TOOL) {
+            self.refresh_orca_metadata(full || antigravity_changed > 0)?;
         }
 
         report.sessions = self
@@ -498,6 +522,47 @@ impl Index {
         Ok(inserted)
     }
 
+    /// 批量同步 Orca `agent-session-domain.db` 的 `orca_session_id` 与最新展示名，
+    /// 解决标题改名或句柄链晚落库时 transcript 文件未变更导致元数据陈旧的问题。
+    fn refresh_orca_metadata(&mut self, force: bool) -> Result<()> {
+        let (fingerprint, map) = crate::orca::load_all_antigravity_maps();
+        let Some(fingerprint) = fingerprint else {
+            return Ok(());
+        };
+        if !force
+            && self.get_meta("orca_sync_fingerprint")?.as_deref() == Some(fingerprint.as_str())
+        {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE sessions
+                 SET orca_session_id = ?2,
+                     title = CASE
+                         WHEN nikou_origin IS NULL AND ?3 IS NOT NULL THEN ?3
+                         ELSE title
+                     END
+                 WHERE tool = 'antigravity'
+                   AND session_id = ?1
+                   AND (
+                       orca_session_id IS NOT ?2
+                       OR (nikou_origin IS NULL AND ?3 IS NOT NULL AND title IS NOT ?3)
+                   )",
+            )?;
+            for (native_id, meta) in map {
+                stmt.execute(params![
+                    native_id,
+                    meta.orca_session_id,
+                    meta.conversation_name
+                ])?;
+            }
+        }
+        tx.commit()?;
+        self.set_meta("orca_sync_fingerprint", &fingerprint)?;
+        Ok(())
+    }
+
     fn load_source(&self, key: &str) -> Result<Option<SourceRecord>> {
         Ok(self
             .conn
@@ -603,7 +668,7 @@ impl Index {
         sql.push_str(
             "),
             joined AS (
-                SELECT hit.*, s.tool, s.session_id, s.title, s.cwd, s.nikou_origin,
+                SELECT hit.*, s.tool, s.session_id, s.title, s.cwd, s.nikou_origin, s.orca_session_id,
                        ROW_NUMBER() OVER (PARTITION BY hit.session_uid ORDER BY hit.ts DESC, hit.seq DESC) AS rn
                 FROM hit JOIN sessions s ON s.uid = hit.session_uid
                 WHERE 1=1\n",
@@ -621,7 +686,7 @@ impl Index {
         }
         sql.push_str(
             ")
-            SELECT session_uid, tool, session_id, title, cwd, role, kind, seq, ts, snippet, nikou_origin
+            SELECT session_uid, tool, session_id, title, cwd, role, kind, seq, ts, snippet, nikou_origin, orca_session_id
             FROM joined WHERE rn <= ?
             ORDER BY COALESCE(ts, 0) DESC, seq DESC
             LIMIT ?",
@@ -645,6 +710,7 @@ impl Index {
                 seq: row.get(7)?,
                 ts: row.get(8)?,
                 snippet: row.get(9)?,
+                orca_session_id: row.get(11)?,
             })
         })?;
         Ok(rows.flatten().collect())
@@ -652,7 +718,7 @@ impl Index {
 
     pub fn list_sessions(&self, options: &ListOptions) -> Result<Vec<SessionRow>> {
         let mut sql = String::from(
-            "SELECT uid, tool, session_id, title, cwd, created_at, updated_at, source_path, message_count, nikou_origin
+            "SELECT uid, tool, session_id, title, cwd, created_at, updated_at, source_path, message_count, nikou_origin, orca_session_id
              FROM sessions WHERE 1=1",
         );
         let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
@@ -696,6 +762,7 @@ impl Index {
                 updated_at: row.get(6)?,
                 source_path: row.get(7)?,
                 message_count: row.get(8)?,
+                orca_session_id: row.get(10)?,
             })
         })?;
         Ok(rows.flatten().collect())
@@ -705,15 +772,15 @@ impl Index {
         Ok(self
             .conn
             .query_row(
-                "SELECT uid, tool, session_id, title, cwd, created_at, updated_at, source_path, message_count, nikou_origin
+                "SELECT uid, tool, session_id, title, cwd, created_at, updated_at, source_path, message_count, nikou_origin, orca_session_id
                  FROM sessions WHERE uid = ?1",
                 [uid],
                 |row| {
                     let tool: String = row.get(1)?;
                     let session_id: String = row.get(2)?;
                     Ok(SessionRow {
-                is_nikou: row.get::<_, Option<String>>(9)?.is_some(),
-                nikou_origin: read_nikou_json(row.get(9)?),
+                        is_nikou: row.get::<_, Option<String>>(9)?.is_some(),
+                        nikou_origin: read_nikou_json(row.get(9)?),
                         uid: row.get(0)?,
                         resume_command: Some(crate::tools::resume_command(&tool, &session_id)),
                         tool,
@@ -724,6 +791,7 @@ impl Index {
                         updated_at: row.get(6)?,
                         source_path: row.get(7)?,
                         message_count: row.get(8)?,
+                        orca_session_id: row.get(10)?,
                     })
                 },
             )
@@ -1279,6 +1347,76 @@ mod tests {
                 .unwrap()
                 .message_count,
             1
+        );
+    }
+
+    #[test]
+    fn old_index_adds_orca_session_id_without_losing_data() {
+        let mut index = Index::memory().unwrap();
+        seed(
+            &mut index,
+            "antigravity",
+            "38176a77-9a7e-4df5-985d-164df5c4d9df",
+            vec![Message::text("user", "兼容 nb -f/u 打包", None)],
+        );
+        index
+            .conn
+            .execute_batch(
+                "DROP INDEX IF EXISTS idx_sessions_orca;
+                 ALTER TABLE sessions DROP COLUMN orca_session_id;",
+            )
+            .unwrap();
+        index.migrate().unwrap();
+        index.migrate().unwrap();
+        let row = index
+            .get_session("antigravity:38176a77-9a7e-4df5-985d-164df5c4d9df")
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.message_count, 1);
+        assert_eq!(row.orca_session_id, None);
+        assert_eq!(
+            index
+                .load_source("/tmp/antigravity-38176a77-9a7e-4df5-985d-164df5c4d9df.jsonl")
+                .unwrap()
+                .unwrap()
+                .offset_bytes,
+            10
+        );
+    }
+
+    #[test]
+    fn orca_metadata_refresh_attaches_id_and_title_and_returns_in_search() {
+        let mut index = Index::memory().unwrap();
+        let native_id = "38176a77-9a7e-4df5-985d-164df5c4d9df";
+        seed(
+            &mut index,
+            "antigravity",
+            native_id,
+            vec![Message::text("user", "兼容 nb -f/u 打包", None)],
+        );
+        index
+            .conn
+            .execute(
+                "UPDATE sessions SET orca_session_id = ?2, title = ?3 WHERE tool = 'antigravity' AND session_id = ?1",
+                params![native_id, "2c9c00fe-9a84-46b4-917d-d6ae094f6806", "兼容 nb -f/u 使用组长 Token 打包"],
+            )
+            .unwrap();
+        let hits = index
+            .search(&SearchOptions {
+                query: "兼容 nb".to_string(),
+                limit: 10,
+                max_per_session: 1,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(
+            hits[0].orca_session_id.as_deref(),
+            Some("2c9c00fe-9a84-46b4-917d-d6ae094f6806")
+        );
+        assert_eq!(
+            hits[0].title.as_deref(),
+            Some("兼容 nb -f/u 使用组长 Token 打包")
         );
     }
 }
